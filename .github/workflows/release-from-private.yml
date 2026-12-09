@@ -318,7 +318,7 @@ jobs:
 
   package-macos:
     name: Package macOS Release
-    runs-on: macos-latest
+    runs-on: macos-15
     needs: validate
     environment: production-release
     outputs:
