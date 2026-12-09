@@ -12,9 +12,8 @@ Before pushing an approved source change:
 - `app-interviewgpt/main` is synchronized with the remote branch.
 - `npm run check` passes in the private source repository.
 - protected dependency versions match the dependency-pin policy.
-- required repository variables and access tokens are configured.
+- required repository variables and the release app credentials (`RELEASE_APP_CLIENT_ID`, `RELEASE_APP_PRIVATE_KEY`) are configured.
 - the Windows signing certificate is valid and available to the release workflow.
-- the `production-release` environment is configured.
 - Apple signing and notarization credentials are configured when a trusted macOS release is required.
 
 ## Version rule

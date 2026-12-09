@@ -67,16 +67,15 @@ Optional macOS signing and notarization use:
 - `APPLE_API_KEY_ID`
 - `APPLE_API_ISSUER`
 
-Place signing credentials in the protected `production-release` environment whenever possible. Repository-level Actions secrets are also available to the current workflow, but environment secrets provide a clearer release boundary.
+Signing credentials are repository-level Actions secrets. The release workflow does not use a GitHub environment, so releases do not create deployment records.
 
 ## Recommended repository settings
 
 - Enable GitHub Actions.
 - Set default workflow token permissions to **Read repository contents and packages**.
 - Keep pull-request approval permission disabled for workflow tokens.
-- Create a `production-release` environment.
 - Restrict signing secrets to trusted release operators.
-- Add required reviewers to the production environment when manual release approval is desired.
+- If manual release approval is ever wanted, add a GitHub environment with required reviewers and reference it from the release jobs.
 - Keep the repository homepage set to [https://www.interviewgpt.in](https://www.interviewgpt.in).
 
 Individual workflows explicitly request the narrow write permissions needed for version commits, artifact attestations, and release publication.

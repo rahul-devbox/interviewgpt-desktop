@@ -152,7 +152,6 @@ jobs:
     name: Package Windows Release
     runs-on: windows-latest
     needs: validate
-    environment: production-release
     outputs:
       packaging_mode: ${{ steps.signing-mode.outputs.packaging_mode }}
     permissions:
@@ -320,7 +319,6 @@ jobs:
     name: Package macOS Release
     runs-on: macos-15
     needs: validate
-    environment: production-release
     outputs:
       packaging_mode: ${{ steps.signing-mode.outputs.packaging_mode }}
     permissions:
@@ -409,7 +407,6 @@ jobs:
       - validate
       - package-windows
       - package-macos
-    environment: production-release
     permissions:
       attestations: write
       contents: write
