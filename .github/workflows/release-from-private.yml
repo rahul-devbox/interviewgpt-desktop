@@ -62,12 +62,22 @@ jobs:
           node --test .github/scripts/validate-release-request.test.cjs
           node .github/scripts/validate-release-request.cjs
 
+      - name: Create source read token (InterviewGPT Desktop Release app)
+        id: source-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ inputs.source_owner }}
+          repositories: ${{ inputs.source_repo }}
+          permission-contents: read
+
       - name: Checkout private source
         uses: actions/checkout@v6
         with:
           repository: ${{ inputs.source_owner }}/${{ inputs.source_repo }}
           ref: ${{ inputs.source_sha }}
-          token: ${{ secrets.SOURCE_REPO_READ_TOKEN }}
+          token: ${{ steps.source-token.outputs.token }}
           path: source
 
       - name: Setup Node.js
@@ -151,12 +161,22 @@ jobs:
       - name: Checkout release repository
         uses: actions/checkout@v6
 
+      - name: Create source read token (InterviewGPT Desktop Release app)
+        id: source-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ inputs.source_owner }}
+          repositories: ${{ inputs.source_repo }}
+          permission-contents: read
+
       - name: Checkout private source
         uses: actions/checkout@v6
         with:
           repository: ${{ inputs.source_owner }}/${{ inputs.source_repo }}
           ref: ${{ inputs.source_sha }}
-          token: ${{ secrets.SOURCE_REPO_READ_TOKEN }}
+          token: ${{ steps.source-token.outputs.token }}
           path: source
 
       - name: Setup Node.js
@@ -309,12 +329,22 @@ jobs:
       - name: Checkout release repository
         uses: actions/checkout@v6
 
+      - name: Create source read token (InterviewGPT Desktop Release app)
+        id: source-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ inputs.source_owner }}
+          repositories: ${{ inputs.source_repo }}
+          permission-contents: read
+
       - name: Checkout private source
         uses: actions/checkout@v6
         with:
           repository: ${{ inputs.source_owner }}/${{ inputs.source_repo }}
           ref: ${{ inputs.source_sha }}
-          token: ${{ secrets.SOURCE_REPO_READ_TOKEN }}
+          token: ${{ steps.source-token.outputs.token }}
           path: source
 
       - name: Setup Node.js
@@ -418,9 +448,19 @@ jobs:
           cd release-assets/flat-assets
           find . -type f ! -name 'checksums.sha256' -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
 
+      - name: Create source read token (InterviewGPT Desktop Release app)
+        id: source-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ inputs.source_owner }}
+          repositories: ${{ inputs.source_repo }}
+          permission-contents: read
+
       - name: Write release notes
         env:
-          SOURCE_TOKEN: ${{ secrets.SOURCE_REPO_READ_TOKEN }}
+          SOURCE_TOKEN: ${{ steps.source-token.outputs.token }}
           RELEASE_TOKEN: ${{ github.token }}
           SOURCE_REPOSITORY: ${{ needs.validate.outputs.source_repository }}
         run: |

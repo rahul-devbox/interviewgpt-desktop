@@ -17,11 +17,18 @@ Configure these Actions repository variables in `app-interviewgpt`:
 | `PUBLIC_RELEASE_WORKFLOW_FILE` | `release-from-private.yml` |
 | `PUBLIC_RELEASE_WORKFLOW_REF`  | `main`                     |
 
-Configure this Actions secret:
+Cross-repository access uses the **InterviewGPT Desktop Release** GitHub App owned by
+`rahul-devbox` (no personal access tokens, nothing that expires). Each run mints a
+one-hour installation token with `actions/create-github-app-token`, limited to the
+other repository and to the single permission it needs.
 
-- `PUBLIC_REPO_WORKFLOW_TOKEN`
+Configure in `app-interviewgpt`:
 
-Use a fine-grained token limited to `interviewgpt-desktop` with Actions read/write, Contents read/write, and Metadata read access.
+- Variable `RELEASE_APP_CLIENT_ID`: the app's Client ID
+- Secret `RELEASE_APP_PRIVATE_KEY`: the app's private key (`.pem`)
+
+The token it mints is limited to `interviewgpt-desktop` with Actions read/write
+(to start `release-from-private.yml`).
 
 ## Public release repository
 
@@ -31,11 +38,17 @@ Configure this Actions repository variable in `interviewgpt-desktop`:
 | ---------------------------- | -------------- |
 | `EXPECTED_SOURCE_REPO_OWNER` | `rahul-devbox` |
 
-Configure this Actions secret:
+Configure the same app credentials here:
 
-- `SOURCE_REPO_READ_TOKEN`
+- Variable `RELEASE_APP_CLIENT_ID`
+- Secret `RELEASE_APP_PRIVATE_KEY`
 
-Use a fine-grained token limited to `app-interviewgpt` with Contents read-only and Metadata read access.
+The token it mints is limited to `app-interviewgpt` with Contents read-only.
+
+The app (Settings → Developer settings → GitHub Apps → InterviewGPT Desktop Release) has
+repository permissions Actions: read and write, Contents: read-only, Metadata:
+read-only, no webhook, and is installed only on `app-interviewgpt` and
+`interviewgpt-desktop`.
 
 ## Release signing secrets
 
@@ -93,4 +106,4 @@ The private automation bumps the patch version, pushes the matching tag, and dis
 
 Never commit source code, personal access tokens, signing certificates, backend credentials, user data, resumes, or interview transcripts to `interviewgpt-desktop`.
 
-Review secret access, token expiration, environment protection, and successful release attestations regularly.
+Review secret access, the release app's installation and private keys, environment protection, and successful release attestations regularly.
