@@ -5,16 +5,16 @@ This runbook covers production releases of the InterviewGPT desktop application,
 - Website downloads: [https://www.interviewgpt.in/download](https://www.interviewgpt.in/download)
 - Public GitHub releases: [interviewgpt-desktop/releases](https://github.com/rahul-devbox/interviewgpt-desktop/releases)
 
+## How a release is made
+
+A push to the private repository releases nothing. Windows files are signed with a certificate whose key is only reachable on the owner's PC, so that PC builds the Windows files and makes the release public. The **Release From Private Source** workflow in this repository builds the macOS files and creates a draft release.
+
 ## Release prerequisites
 
-Before pushing an approved source change:
-
-- `app-interviewgpt/main` is synchronized with the remote branch.
+- SimplySign Desktop is signed in on the owner's PC. If the build cannot find the certificate, it stops.
+- `rahul-devbox` is the active `gh` account.
+- The version in the private `package.json` is higher than the latest public release, and the commit is on `app-interviewgpt/main`.
 - `npm run check` passes in the private source repository.
-- protected dependency versions match the dependency-pin policy.
-- required repository variables and the release app credentials (`RELEASE_APP_CLIENT_ID`, `RELEASE_APP_PRIVATE_KEY`) are configured.
-- the Windows signing certificate is valid and available to the release workflow.
-- Apple signing and notarization credentials are configured when a trusted macOS release is required.
 
 ## Version rule
 
@@ -22,30 +22,52 @@ The package version and release tag must align exactly:
 
 ```text
 package version: <version>
-git tag:         v<version>
+release tag:     v<version>
 ```
 
-The private workflow automatically creates the next patch version and matching tag. Do not manually reuse or move an existing release tag.
+The version is raised by hand in the private repository. GitHub creates the tag here when the release becomes public. Do not reuse or move an existing release tag.
 
 ## Standard release procedure
 
-1. Run the full private-source validation:
+Run these in the private repository:
+
+1. Raise the version, check, commit and push to `main`:
 
    ```bash
+   npm version patch --no-git-tag-version
    npm run check
+   git commit -am "chore(release): <version>"
+   git push origin main
    ```
 
-2. Push the approved source commit to `app-interviewgpt/main`.
-3. Confirm the private **Auto Release on Push to Main** workflow:
-   - bumps the patch version;
-   - pushes the version commit and tag;
-   - dispatches the public release workflow with the exact source SHA.
-4. Confirm the public **Release From Private Source** workflow completes:
-   - source validation;
-   - Windows packaging and signature verification;
-   - macOS packaging and update-metadata verification;
-   - public release publication.
-5. Review the published release and confirm that the website download path points users to the current version.
+2. Start the workflow and wait until it is green. It validates the request and the source, builds the macOS files and creates the draft release `v<version>`:
+
+   ```bash
+   gh workflow run release-from-private.yml -R rahul-devbox/interviewgpt-desktop -f version=<version> -f source_sha=$(git rev-parse HEAD)
+   ```
+
+3. Build and sign the Windows files from the same commit, then try the installer and the portable file:
+
+   ```bash
+   npm run dist:win:signed
+   ```
+
+4. Check everything without changing anything, then upload the Windows files to the draft:
+
+   ```bash
+   node scripts/publish-windows-release.cjs --dry-run
+   node scripts/publish-windows-release.cjs
+   ```
+
+5. Read the draft's notes on GitHub, then make the release public:
+
+   ```bash
+   node scripts/publish-windows-release.cjs --publish
+   ```
+
+The script refuses to continue unless the private working tree is clean and equal to `main`, the version and built files match, every Windows program is signed and timestamped, and the macOS files come from the same commit. It writes `portable-win.json` and `checksums.sha256`, checks that the draft has every file below, and downloads the Windows files again to compare them. It is safe to run again.
+
+Running the workflow again for the same version replaces the draft, with its notes and Windows files; run the script again afterwards. Neither ever changes a public release.
 
 ## Expected release assets
 
@@ -63,29 +85,21 @@ Each public release should include:
 - `sbom.cyclonedx.json`
 - `release-manifest.json`
 
+`SysCore-Setup-*`, `SysCore-Portable-*`, `latest.yml`, `portable-win.json` and `checksums.sha256` are uploaded from the owner's PC. The workflow makes the rest, and only those files have GitHub artifact attestations. `checksums.sha256` covers every other file in the release. `release-manifest.json` names the source commit of the whole release.
+
 ## Post-release verification
 
-1. Verify the release is neither a draft nor a prerelease unless intended.
-2. Verify the tag, title, artifact filenames, and package version match.
-3. Verify every expected asset was uploaded.
-4. Validate `checksums.sha256` against downloaded binaries.
-5. Confirm `release-manifest.json` references the expected private source repository and exact source SHA.
-6. Confirm updater metadata is present:
-   - `latest.yml`
-   - `latest-mac.yml`
-   - `portable-win.json`
-7. Verify GitHub artifact attestations.
-8. Confirm the release notes report `Windows packaging mode: signed`.
-9. Confirm the reported macOS packaging mode matches the available Apple credentials.
-10. Install and launch the Windows installer and portable builds.
-11. Test the macOS package on the supported architecture and security configuration.
-12. Confirm the app reports the published version.
+The script already confirms that the release is complete and that `latest.yml`, `latest-mac.yml` and `portable-win.json` offer the new version. Also:
+
+1. Confirm that the website download gives the new version.
+2. Install and launch the Windows installer and the portable file, and confirm that the app reports the new version.
+3. Confirm that an installed older version offers the update.
+4. Verify the attestation of a macOS file with `gh attestation verify`.
+5. Confirm that the macOS packaging mode in the release notes matches the available Apple credentials, and test the macOS package where possible.
 
 ## Signing behavior
 
-Windows artifacts are Authenticode signed with the configured PFX. The workflow verifies the signer thumbprint on every generated executable before publication.
-
-A self-signed certificate provides artifact identity but does not establish public Windows publisher trust or bypass Smart App Control. Use a publicly trusted code-signing certificate for production distribution. While a self-signed certificate is configured, updater publisher verification remains disabled and the updater relies on the SHA-512 value in GitHub-hosted release metadata.
+Windows files are Authenticode signed with a publicly trusted code-signing certificate issued by Certum to "Aman Koltewar", the InterviewGPT publisher. It is valid until 2027-12-16. Its key stays in Certum's cloud and is used through SimplySign Desktop; there is no certificate file and no Windows signing secret in GitHub. Windows SmartScreen may still show a warning for a new release until it builds reputation; users click **More info → Run anyway**.
 
 macOS behavior is credential-dependent:
 
@@ -94,15 +108,17 @@ macOS behavior is credential-dependent:
 - the workflow can produce unsigned macOS artifacts when signing material is absent;
 - every release note records the selected macOS packaging mode.
 
+No Apple credentials are configured today, so macOS is an unsigned beta.
+
 ## Rollback and recovery
 
 If a release is invalid:
 
 1. stop promoting or linking to the affected release;
 2. do not retag the same version;
-3. mark the public release as a draft or remove it when appropriate;
+3. mark the public release as a draft when appropriate, so that the previous release is the latest again (apps that already updated stay on the bad version);
 4. fix the issue in `app-interviewgpt`;
-5. publish a new patch version and tag;
+5. publish a new patch version;
 6. verify the replacement release before restoring website links.
 
 ## Related documentation

@@ -11,7 +11,7 @@ InterviewGPT Desktop, distributed as SysCore, uses a source-private, artifacts-p
 - Private source repo: `app-interviewgpt`
 - Public release repo: `interviewgpt-desktop`
 
-The private repo owns source code, packaging logic, and validation. The public repo owns release publication only.
+The private repo owns source code, packaging logic, and validation. The public repo builds the macOS files and holds the releases.
 
 ## Why The Split Exists
 
@@ -39,18 +39,15 @@ The desktop app is responsible for UI and client execution only. Sensitive opera
 
 ## Release Flow
 
-1. `app-interviewgpt` validates source quality and release metadata.
-2. The private workflow resolves:
-   - package version
-   - source ref
-   - source commit SHA
-   - release tag
-3. The private workflow dispatches `interviewgpt-desktop`.
-4. The public workflow checks out the exact private source SHA.
-5. The public workflow builds release artifacts and metadata.
-6. The public workflow signs Windows artifacts, verifies platform metadata, and generates attestations.
-7. The public workflow publishes the GitHub release.
-8. Users download through the InterviewGPT website or directly from GitHub Releases.
+1. The approved version is committed and pushed to `app-interviewgpt/main`. The push runs checks only.
+2. This repository's workflow is started by hand with the version and the exact source commit SHA.
+3. The workflow validates the request, checks out that commit, runs the full checks and builds the macOS files.
+4. The workflow attests the files it built and puts them in a draft release.
+5. The owner's PC builds and signs the Windows files from the same commit.
+6. The private script `publish-windows-release.cjs` uploads the Windows files, the portable update manifest and the checksums to the draft, checks that the release is complete, and makes it public.
+7. Users download through the InterviewGPT website or directly from GitHub Releases.
+
+The commands are in [RELEASING.md](./RELEASING.md).
 
 ## Build Outputs
 
@@ -66,7 +63,7 @@ The current desktop release flow produces:
 - `checksums.sha256`
 - `sbom.cyclonedx.json`
 - `release-manifest.json`
-- GitHub artifact attestations
+- GitHub artifact attestations for the files built by the workflow (not the Windows files)
 
 ## Version Control Rule
 
@@ -83,7 +80,7 @@ Example:
 
 ## Signing Model
 
-Windows releases are Authenticode signed with the certificate supplied by the protected release environment. The workflow verifies the signer thumbprint on every generated EXE before publication. A self-signed certificate provides artifact identity but not public Windows trust; production releases should use a publicly trusted code-signing certificate.
+Windows files are signed with a publicly trusted code-signing certificate issued by Certum to "Aman Koltewar", the InterviewGPT publisher. Its key is only reachable on the owner's PC through SimplySign Desktop, so no workflow builds or signs Windows files. The signature and timestamp of every Windows program are verified before publication.
 
 macOS signing and notarization are conditional:
 

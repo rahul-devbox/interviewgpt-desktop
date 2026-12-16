@@ -54,13 +54,13 @@ Works with **Zoom, Google Meet, Microsoft Teams, Webex, Slack, Discord** and oth
 ## Install on Windows
 
 1. Download `SysCore-Setup-<version>.exe` from the [download page](https://www.interviewgpt.in/download) or the [latest release](https://github.com/rahul-devbox/interviewgpt-desktop/releases/latest).
-2. Run the file.
-3. **Windows may show a blue "Windows protected your PC" warning.** The app is signed with our own (self-signed) certificate, which Windows SmartScreen doesn't recognise yet. Click **More info → Run anyway** to continue.
-4. Follow the installer, then open **SysCore** and sign in with your InterviewGPT account.
+2. Run the file. It installs in one click and opens **SysCore**.
+3. **Windows may show a blue "Windows protected your PC" warning while a release is new.** The file is signed with a publicly trusted certificate, but Windows SmartScreen also waits until enough people have used a release. Click **More info → Run anyway** to continue.
+4. Sign in with your InterviewGPT account.
 
-Prefer no installation? Download `SysCore-Portable-<version>.exe` and run it directly (you'll see the same warning; click **More info → Run anyway**).
+Prefer no installation? Download `SysCore-Portable-<version>.exe` and run it directly (you may see the same warning; click **More info → Run anyway**).
 
-> Want to be sure the file is genuine? Compare it with `checksums.sha256` from the same release (see [Verify a download](#verify-a-download)).
+> Want to be sure the file is genuine? Check that it is signed by "Aman Koltewar" (see [Verify a download](#verify-a-download)).
 
 ## Install on macOS (beta)
 
@@ -115,13 +115,20 @@ Current prices: [interviewgpt.in/pricing](https://www.interviewgpt.in/pricing).
 
 - Audio is streamed for transcription and **not stored** by InterviewGPT.
 - This repository contains **only** release files and documentation: never source code, credentials or user data.
-- Every release includes SHA-256 checksums, a CycloneDX SBOM, a release manifest and GitHub artifact attestations.
+- Windows files are signed with a code-signing certificate issued by Certum to "Aman Koltewar", the InterviewGPT publisher.
+- Every release includes SHA-256 checksums, a CycloneDX SBOM and a release manifest. macOS files also have GitHub artifact attestations.
 
 More: [interviewgpt.in/privacy](https://www.interviewgpt.in/privacy) · [interviewgpt.in/trust](https://www.interviewgpt.in/trust)
 
 ## Verify a download
 
-Download `checksums.sha256` from the same release as your file.
+**Windows signature (PowerShell):** `Status` must be `Valid`, and the signer must be "Aman Koltewar".
+
+```powershell
+Get-AuthenticodeSignature .\SysCore-Setup-<version>.exe | Format-List Status, SignerCertificate
+```
+
+For the checksums, download `checksums.sha256` from the same release as your file.
 
 **Windows (PowerShell):**
 
@@ -137,10 +144,10 @@ shasum -a 256 SysCore-<version>-mac-universal.dmg
 grep 'mac-universal.dmg' checksums.sha256
 ```
 
-**GitHub CLI (artifact attestation):**
+**macOS build attestation (GitHub CLI):**
 
 ```bash
-gh attestation verify SysCore-Setup-<version>.exe --repo rahul-devbox/interviewgpt-desktop
+gh attestation verify SysCore-<version>-mac-universal.dmg --repo rahul-devbox/interviewgpt-desktop
 ```
 
 ## FAQ
@@ -148,7 +155,7 @@ gh attestation verify SysCore-Setup-<version>.exe --repo rahul-devbox/interviewg
 <details>
 <summary><b>Why does Windows say "Windows protected your PC"?</b></summary>
 
-SmartScreen shows this for apps it hasn't seen often yet. InterviewGPT is signed with our own self-signed certificate. Click **More info → Run anyway**. You can check the file against `checksums.sha256` first.
+SmartScreen shows this for files it hasn't seen often yet, so a new release can trigger it until it builds reputation. The file is signed with a publicly trusted certificate issued by Certum to "Aman Koltewar", the InterviewGPT publisher. Click **More info → Run anyway**. You can [check the signature](#verify-a-download) first.
 </details>
 
 <details>

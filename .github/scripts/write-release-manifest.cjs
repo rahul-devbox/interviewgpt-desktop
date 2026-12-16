@@ -23,11 +23,10 @@ function readRequiredArg(name) {
 function main() {
   const output = readRequiredArg('output');
   const sourceRepository = readRequiredArg('source-repository');
-  const sourceRef = readRequiredArg('source-ref');
   const sourceSha = readRequiredArg('source-sha');
   const releaseRepository = readRequiredArg('release-repository');
   const releaseTag = readRequiredArg('release-tag');
-  const workflowRunUrl = readArg('workflow-run-url');
+  const workflowRunUrl = readRequiredArg('workflow-run-url');
 
   const version = readRequiredArg('version');
 
@@ -35,15 +34,12 @@ function main() {
     version,
     releaseTag,
     sourceRepository,
-    sourceRef,
     sourceSha,
     releaseRepository,
     buildTimestamp: new Date().toISOString(),
+    // This run built the macOS files. The Windows files are not built by a workflow.
+    macosWorkflowRunUrl: workflowRunUrl,
   };
-
-  if (workflowRunUrl) {
-    manifest.workflowRunUrl = workflowRunUrl;
-  }
 
   const outputPath = path.resolve(output);
   const outputDir = path.dirname(outputPath);

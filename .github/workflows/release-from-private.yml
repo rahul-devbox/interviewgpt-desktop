@@ -1,30 +1,17 @@
 name: Release From Private Source
 
+# Builds the macOS files and puts them in a draft release. The Windows files are
+# built and signed on the owner's PC and added there, and only that step makes the
+# release public. See docs/RELEASING.md.
 on:
   workflow_dispatch:
     inputs:
-      source_owner:
-        description: Owner of the private source repository
-        required: true
-        type: string
-      source_repo:
-        description: Name of the private source repository
-        required: true
-        type: string
-      source_ref:
-        description: Human-readable source ref for metadata
+      version:
+        description: Version to release, the same as in the source's package.json
         required: true
         type: string
       source_sha:
-        description: Exact private source commit SHA to build
-        required: true
-        type: string
-      release_tag:
-        description: Public release tag to publish
-        required: true
-        type: string
-      version:
-        description: Desktop version being released
+        description: Full private source commit SHA to build (on main)
         required: true
         type: string
 
@@ -34,33 +21,36 @@ permissions:
 env:
   PUBLIC_UPDATE_BASE_URL: https://github.com/${{ github.repository }}/releases/latest/download
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  REQUESTED_SOURCE_OWNER: ${{ inputs.source_owner }}
-  REQUESTED_SOURCE_REPO: ${{ inputs.source_repo }}
-  REQUESTED_SOURCE_REF: ${{ inputs.source_ref }}
+  SOURCE_REPOSITORY: ${{ github.repository_owner }}/app-interviewgpt
   REQUESTED_SOURCE_SHA: ${{ inputs.source_sha }}
   REQUESTED_VERSION: ${{ inputs.version }}
-  REQUESTED_RELEASE_TAG: ${{ inputs.release_tag }}
+  RELEASE_TAG: v${{ inputs.version }}
 
 concurrency:
-  group: release-${{ inputs.release_tag }}
+  group: release-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
   validate:
     name: Validate Private Source
     runs-on: ubuntu-latest
-    outputs:
-      source_repository: ${{ steps.metadata.outputs.source_repository }}
     steps:
       - name: Checkout release repository
         uses: actions/checkout@v6
 
       - name: Validate release request before source checkout
         env:
-          EXPECTED_SOURCE_REPO_OWNER: ${{ vars.EXPECTED_SOURCE_REPO_OWNER }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           node --test .github/scripts/validate-release-request.test.cjs
           node .github/scripts/validate-release-request.cjs
+
+          LATEST_VERSION="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name | ltrimstr("v")')"
+          NEWEST="$(printf '%s\n' "${LATEST_VERSION}" "${REQUESTED_VERSION}" | sort -V | tail -n 1)"
+          if [ "${REQUESTED_VERSION}" = "${LATEST_VERSION}" ] || [ "${NEWEST}" != "${REQUESTED_VERSION}" ]; then
+            echo "Version ${REQUESTED_VERSION} is not newer than the public ${LATEST_VERSION}." >&2
+            exit 1
+          fi
 
       - name: Create source read token (InterviewGPT Desktop Release app)
         id: source-token
@@ -68,14 +58,24 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ inputs.source_owner }}
-          repositories: ${{ inputs.source_repo }}
+          owner: ${{ github.repository_owner }}
+          repositories: app-interviewgpt
           permission-contents: read
+
+      - name: Verify the commit is on the source's main branch
+        env:
+          GH_TOKEN: ${{ steps.source-token.outputs.token }}
+        run: |
+          STATUS="$(gh api "repos/${SOURCE_REPOSITORY}/compare/main...${REQUESTED_SOURCE_SHA}" --jq .status)"
+          if [ "${STATUS}" != "identical" ] && [ "${STATUS}" != "behind" ]; then
+            echo "The requested commit is not on main." >&2
+            exit 1
+          fi
 
       - name: Checkout private source
         uses: actions/checkout@v6
         with:
-          repository: ${{ inputs.source_owner }}/${{ inputs.source_repo }}
+          repository: ${{ env.SOURCE_REPOSITORY }}
           ref: ${{ inputs.source_sha }}
           token: ${{ steps.source-token.outputs.token }}
           path: source
@@ -119,20 +119,15 @@ jobs:
           npm sbom --package-lock-only --omit=dev --sbom-format cyclonedx > ../release-validation/sbom.cyclonedx.json
 
       - name: Generate release manifest
-        id: metadata
         run: |
-          SOURCE_REPOSITORY="${REQUESTED_SOURCE_OWNER}/${REQUESTED_SOURCE_REPO}"
           node .github/scripts/write-release-manifest.cjs \
             --version "${REQUESTED_VERSION}" \
             --output release-validation/release-manifest.json \
             --source-repository "${SOURCE_REPOSITORY}" \
-            --source-ref "${REQUESTED_SOURCE_REF}" \
             --source-sha "${REQUESTED_SOURCE_SHA}" \
-            --release-repository "${{ github.repository }}" \
-            --release-tag "${REQUESTED_RELEASE_TAG}" \
-            --workflow-run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-
-          echo "source_repository=${SOURCE_REPOSITORY}" >> "${GITHUB_OUTPUT}"
+            --release-repository "${GITHUB_REPOSITORY}" \
+            --release-tag "${RELEASE_TAG}" \
+            --workflow-run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
       - name: Verify validation artifacts
         run: |
@@ -146,173 +141,6 @@ jobs:
           path: |
             release-validation/sbom.cyclonedx.json
             release-validation/release-manifest.json
-          if-no-files-found: error
-
-  package-windows:
-    name: Package Windows Release
-    runs-on: windows-latest
-    needs: validate
-    outputs:
-      packaging_mode: ${{ steps.signing-mode.outputs.packaging_mode }}
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout release repository
-        uses: actions/checkout@v6
-
-      - name: Create source read token (InterviewGPT Desktop Release app)
-        id: source-token
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ inputs.source_owner }}
-          repositories: ${{ inputs.source_repo }}
-          permission-contents: read
-
-      - name: Checkout private source
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ inputs.source_owner }}/${{ inputs.source_repo }}
-          ref: ${{ inputs.source_sha }}
-          token: ${{ steps.source-token.outputs.token }}
-          path: source
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: latest
-          cache: npm
-          cache-dependency-path: source/package-lock.json
-
-      - name: Verify protected dependency pins
-        working-directory: source
-        run: npm run audit:dependency-pins
-
-      - name: Install dependencies
-        working-directory: source
-        run: npm ci
-
-      - name: Decode Windows Certificate
-        shell: pwsh
-        env:
-          CERT_BASE64: ${{ secrets.WIN_CSC_LINK_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: |
-          if (-not $env:CERT_BASE64) {
-            throw "WIN_CSC_LINK_BASE64 is required for a Windows release."
-          }
-          if (-not $env:CERT_PASSWORD) {
-            throw "WIN_CSC_KEY_PASSWORD is required for a Windows release."
-          }
-
-          $bytes = [System.Convert]::FromBase64String($env:CERT_BASE64)
-          [System.IO.File]::WriteAllBytes("source/certificate.pfx", $bytes)
-          $password = ConvertTo-SecureString $env:CERT_PASSWORD -AsPlainText -Force
-          $certificate = Get-PfxCertificate -FilePath "source/certificate.pfx" -Password $password
-          $codeSigningOid = "1.3.6.1.5.5.7.3.3"
-
-          if ($certificate.NotBefore -gt (Get-Date) -or $certificate.NotAfter -lt (Get-Date)) {
-            throw "The Windows signing certificate is not currently valid."
-          }
-
-          $hasCodeSigningEku = $false
-          foreach ($extension in $certificate.Extensions) {
-            if ($extension.Oid.Value -ne "2.5.29.37") {
-              continue
-            }
-
-            foreach ($usage in $extension.EnhancedKeyUsages) {
-              if ($usage.Value -eq $codeSigningOid) {
-                $hasCodeSigningEku = $true
-                break
-              }
-            }
-          }
-
-          if (-not $hasCodeSigningEku) {
-            throw "The supplied PFX is not valid for code signing."
-          }
-
-          "WINDOWS_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
-
-      - name: Select Windows packaging mode
-        id: signing-mode
-        shell: bash
-        run: |
-          echo "packaging_mode=signed" >> "${GITHUB_OUTPUT}"
-          echo "script=dist:win:signed" >> "${GITHUB_OUTPUT}"
-
-      - name: Build Windows artifacts
-        working-directory: source
-        env:
-          INTERVIEWGPT_UPDATE_BASE_URL: ${{ env.PUBLIC_UPDATE_BASE_URL }}
-          WIN_CSC_LINK: certificate.pfx
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          INTERVIEWGPT_REQUIRE_CODE_SIGNING: true
-        run: npm run ${{ steps.signing-mode.outputs.script }}
-
-      - name: Verify Windows signatures and updater policy
-        working-directory: source
-        shell: pwsh
-        run: |
-          $executables = Get-ChildItem ".generated/release/*.exe"
-          if ($executables.Count -lt 2) {
-            throw "Expected signed installer and portable Windows executables."
-          }
-
-          # The helper is launched separately and must carry the same signature as the app.
-          foreach ($relativePath in @('win-unpacked/syscore.exe', 'win-unpacked/resources/native/win32-x64/system-audio-capture.exe')) {
-            $packagedExecutable = Join-Path '.generated/release' $relativePath
-            if (-not (Test-Path -LiteralPath $packagedExecutable -PathType Leaf)) {
-              throw "Missing packaged executable: $relativePath"
-            }
-            $executables = @($executables) + (Get-Item -LiteralPath $packagedExecutable)
-          }
-
-          foreach ($executable in $executables) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $executable.FullName
-            if (-not $signature.SignerCertificate) {
-              throw "$($executable.Name) is not Authenticode signed."
-            }
-            if ($signature.SignerCertificate.Thumbprint -ne $env:WINDOWS_CERT_THUMBPRINT) {
-              throw "$($executable.Name) was signed by an unexpected certificate."
-            }
-            if ($signature.Status -notin @('Valid', 'UnknownError')) {
-              throw "$($executable.Name) has invalid Authenticode status: $($signature.Status)."
-            }
-            if ($signature.Status -eq 'UnknownError' -and $signature.SignerCertificate.Subject -ne $signature.SignerCertificate.Issuer) {
-              throw "$($executable.Name) failed Authenticode validation: $($signature.StatusMessage)"
-            }
-          }
-
-          $updateConfig = Get-Content ".generated/release/latest.yml" -Raw
-          if ($updateConfig -match '(?m)^publisherName:') {
-            throw "latest.yml must not enable trusted-publisher verification for a self-signed certificate."
-          }
-
-      - name: Generate portable update manifest
-        working-directory: source
-        shell: bash
-        run: |
-          test -f .generated/release/latest.yml
-          node ../.github/scripts/write-portable-update-manifest.cjs \
-            --release-dir .generated/release \
-            --version "${REQUESTED_VERSION}" \
-            --release-repository "${{ github.repository }}" \
-            --release-tag "${REQUESTED_RELEASE_TAG}" \
-            --output .generated/release/portable-win.json
-          test -f .generated/release/portable-win.json
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-release
-          path: |
-            source/.generated/release/*.exe
-            source/.generated/release/*.blockmap
-            source/.generated/release/latest.yml
-            source/.generated/release/portable-win.json
           if-no-files-found: error
 
   package-macos:
@@ -333,14 +161,14 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ inputs.source_owner }}
-          repositories: ${{ inputs.source_repo }}
+          owner: ${{ github.repository_owner }}
+          repositories: app-interviewgpt
           permission-contents: read
 
       - name: Checkout private source
         uses: actions/checkout@v6
         with:
-          repository: ${{ inputs.source_owner }}/${{ inputs.source_repo }}
+          repository: ${{ env.SOURCE_REPOSITORY }}
           ref: ${{ inputs.source_sha }}
           token: ${{ steps.source-token.outputs.token }}
           path: source
@@ -400,12 +228,11 @@ jobs:
             source/.generated/release/latest-mac.yml
           if-no-files-found: error
 
-  publish:
-    name: Publish Public Release
+  draft:
+    name: Create Draft Release
     runs-on: ubuntu-latest
     needs:
       - validate
-      - package-windows
       - package-macos
     permissions:
       attestations: write
@@ -416,34 +243,25 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: release-validation
-          path: release-assets/validation
-
-      - name: Verify downloaded validation artifacts
-        run: |
-          test -f release-assets/validation/sbom.cyclonedx.json
-          test -f release-assets/validation/release-manifest.json
-
-      - name: Download Windows artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: windows-release
-          path: release-assets/windows
+          path: release-assets
 
       - name: Download macOS artifacts
         uses: actions/download-artifact@v8
         with:
           name: macos-release
-          path: release-assets/macos
+          path: release-assets
 
-      - name: Flatten release assets
+      - name: Verify release assets
         run: |
-          mkdir -p release-assets/flat-assets
-          find release-assets/windows release-assets/macos release-assets/validation -type f -exec cp {} release-assets/flat-assets/ \;
-
-      - name: Generate release checksums
-        run: |
-          cd release-assets/flat-assets
-          find . -type f ! -name 'checksums.sha256' -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
+          cd release-assets
+          for file in \
+            "SysCore-${REQUESTED_VERSION}-mac-universal.dmg" \
+            "SysCore-${REQUESTED_VERSION}-mac-universal.dmg.blockmap" \
+            "SysCore-${REQUESTED_VERSION}-mac-universal.zip" \
+            "SysCore-${REQUESTED_VERSION}-mac-universal.zip.blockmap" \
+            latest-mac.yml release-manifest.json sbom.cyclonedx.json; do
+            test -f "${file}" || { echo "Missing ${file}" >&2; exit 1; }
+          done
 
       - name: Create source read token (InterviewGPT Desktop Release app)
         id: source-token
@@ -451,102 +269,82 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ inputs.source_owner }}
-          repositories: ${{ inputs.source_repo }}
+          owner: ${{ github.repository_owner }}
+          repositories: app-interviewgpt
           permission-contents: read
 
       - name: Write release notes
         env:
           SOURCE_TOKEN: ${{ steps.source-token.outputs.token }}
-          RELEASE_TOKEN: ${{ github.token }}
-          SOURCE_REPOSITORY: ${{ needs.validate.outputs.source_repository }}
+          GH_TOKEN: ${{ github.token }}
+          MACOS_PACKAGING_MODE: ${{ needs.package-macos.outputs.packaging_mode }}
         run: |
-          # "What's new": the private commits since the previous public release,
-          # as their one-line summaries, without version-bump commits. Best
-          # effort: a release is never blocked by its notes.
-          PREVIOUS_TAG="$(GH_TOKEN="${RELEASE_TOKEN}" gh release list -R "${{ github.repository }}" --exclude-drafts --limit 20 --json tagName --jq "[.[].tagName] | map(select(. != \"${REQUESTED_RELEASE_TAG}\")) | .[0] // empty" 2>/dev/null || true)"
+          # "What's new": the private commits since the latest public release (its
+          # manifest names the commit), as their one-line summaries, without
+          # version-bump commits. Best effort: a release is never blocked by its notes.
+          PREVIOUS_SHA="$(gh release download -R "${GITHUB_REPOSITORY}" --pattern release-manifest.json --output - 2>/dev/null | jq -r '.sourceSha // empty' || true)"
           CHANGES=""
-          if [ -n "${PREVIOUS_TAG}" ]; then
-            CHANGES="$(GH_TOKEN="${SOURCE_TOKEN}" gh api "repos/${SOURCE_REPOSITORY}/compare/${PREVIOUS_TAG}...${REQUESTED_SOURCE_SHA}" --jq '.commits[].commit.message | split("\n")[0] | select((startswith("chore(release)") or startswith("Merge ")) | not) | "- " + .' 2>/dev/null || true)"
+          if [ -n "${PREVIOUS_SHA}" ]; then
+            CHANGES="$(GH_TOKEN="${SOURCE_TOKEN}" gh api "repos/${SOURCE_REPOSITORY}/compare/${PREVIOUS_SHA}...${REQUESTED_SOURCE_SHA}" --jq '.commits[].commit.message | split("\n")[0] | select((startswith("chore(release)") or startswith("Merge ")) | not) | "- " + .' 2>/dev/null || true)"
           fi
           if [ -z "${CHANGES}" ]; then
             CHANGES="- Fixes and improvements."
           fi
 
-          {
-            echo "## SysCore ${REQUESTED_VERSION}"
-            echo ""
-            echo "### What's new"
-            echo ""
-            echo "${CHANGES}"
-            echo ""
-            echo "### Download"
-            echo ""
-            echo "- **Windows 10/11:** \`SysCore-Setup-${REQUESTED_VERSION}.exe\` (installer) or \`SysCore-Portable-${REQUESTED_VERSION}.exe\` (portable). If Windows shows \"Windows protected your PC\", click **More info → Run anyway** (the app uses a self-signed certificate)."
-            echo "- **macOS (beta):** \`SysCore-${REQUESTED_VERSION}-mac-universal.dmg\`. Not signed by Apple yet: allow it in **System Settings → Privacy & Security → Open Anyway**."
-            echo "- Or download from https://www.interviewgpt.in/download"
-            echo ""
-          } > release-notes.md
+          cat > release-notes.md <<EOF
+          ## SysCore ${REQUESTED_VERSION}
 
-          printf '\n### Build details\n\nSource SHA: `%s`\n' "${REQUESTED_SOURCE_SHA}" >> release-notes.md
-          cat >> release-notes.md <<'EOF'
+          ### What's new
 
-          Included assets:
-          - Windows NSIS installer
-          - Windows portable executable
-          - Windows installer update channel metadata (`latest.yml`)
-          - Windows portable update manifest (`portable-win.json`)
-          - macOS DMG installer
-          - macOS ZIP portable build
-          - macOS update channel metadata (`latest-mac.yml`)
-          - SHA-256 checksums
-          - CycloneDX SBOM
-          - Release manifest
+          ${CHANGES}
 
-          Verification:
-          - Validate `checksums.sha256`
-          - Verify GitHub artifact attestations with `gh attestation verify`
-          - Compare the release manifest to the expected private source SHA
-          - Confirm `latest.yml`, `latest-mac.yml`, and `portable-win.json` are present in the release
-          - Windows packaging mode: `${{ needs.package-windows.outputs.packaging_mode }}`
-          - macOS packaging mode: `${{ needs.package-macos.outputs.packaging_mode }}`
+          ### Download
+
+          - **Windows 10/11:** \`SysCore-Setup-${REQUESTED_VERSION}.exe\` (one-click installer) or \`SysCore-Portable-${REQUESTED_VERSION}.exe\` (portable). Signed with a publicly trusted certificate issued by Certum to "Aman Koltewar", the InterviewGPT publisher. Windows may still show "Windows protected your PC" while a release is new: click **More info → Run anyway**.
+          - **macOS (beta):** \`SysCore-${REQUESTED_VERSION}-mac-universal.dmg\`. Not signed by Apple yet: allow it in **System Settings → Privacy & Security → Open Anyway**.
+          - Or download from https://www.interviewgpt.in/download
+
+          ### Build details
+
+          Source SHA: \`${REQUESTED_SOURCE_SHA}\`
+
+          - Windows files are built and signed on the publisher's computer. Check them by their signature and \`checksums.sha256\`.
+          - macOS files, the SBOM and the release manifest come from this repository's release workflow. Check them with \`gh attestation verify\` and \`checksums.sha256\`. macOS packaging mode: \`${MACOS_PACKAGING_MODE}\`.
+          - Installed apps update from \`latest.yml\`, \`latest-mac.yml\` and \`portable-win.json\`.
           EOF
 
       - name: Generate artifact attestation
         uses: actions/attest@v4
         with:
-          subject-path: 'release-assets/flat-assets/**/*'
+          subject-path: 'release-assets/*'
 
-      - name: Publish GitHub release
+      # A new run replaces an unfinished draft, so a draft never mixes two builds.
+      # A public release is never touched.
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          shopt -s globstar nullglob
-          RELEASE_REPO="${{ github.repository }}"
-          files=(
-            release-assets/flat-assets/*
-          )
-
-          if gh release view "${REQUESTED_RELEASE_TAG}" -R "${RELEASE_REPO}" >/dev/null 2>&1; then
-            gh release upload "${REQUESTED_RELEASE_TAG}" "${files[@]}" --clobber -R "${RELEASE_REPO}"
-            gh release edit "${REQUESTED_RELEASE_TAG}" --notes-file release-notes.md -R "${RELEASE_REPO}"
-          else
-            gh release create "${REQUESTED_RELEASE_TAG}" "${files[@]}" \
-              -R "${RELEASE_REPO}" \
-              --title "SysCore ${REQUESTED_VERSION}" \
-              --notes-file release-notes.md
+          EXISTING="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | select(.tag_name == env.RELEASE_TAG) | "\(.id) \(.draft)"')"
+          if grep -q ' false$' <<< "${EXISTING}"; then
+            echo "${RELEASE_TAG} is already public. Release a new version instead." >&2
+            exit 1
           fi
+          while read -r id _; do
+            [ -z "${id}" ] || gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+          done <<< "${EXISTING}"
+
+          gh release create "${RELEASE_TAG}" release-assets/* \
+            -R "${GITHUB_REPOSITORY}" \
+            --draft \
+            --title "SysCore ${REQUESTED_VERSION}" \
+            --notes-file release-notes.md
 
       - name: Write workflow summary
         run: |
           {
-            echo "## Release published"
+            echo "## Draft release ready"
             echo ""
-            echo "- Tag: \`${REQUESTED_RELEASE_TAG}\`"
             echo "- Version: \`${REQUESTED_VERSION}\`"
-            echo "- Source repository: \`${{ needs.validate.outputs.source_repository }}\`"
             echo "- Source SHA: \`${REQUESTED_SOURCE_SHA}\`"
-            echo "- Public update base URL: \`${{ env.PUBLIC_UPDATE_BASE_URL }}\`"
-            echo "- Windows packaging mode: \`${{ needs.package-windows.outputs.packaging_mode }}\`"
-            echo "- macOS packaging mode: \`${{ needs.package-macos.outputs.packaging_mode }}\`"
+            echo "- Next, on the owner's PC: \`node scripts/publish-windows-release.cjs\` in the private source"
           } >> "${GITHUB_STEP_SUMMARY}"
